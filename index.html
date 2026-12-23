@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>동물 사천성 3D</title>
+<meta name="description" content="같은 동물 블록 두 개를 이어 없애는 3D 사천성 게임">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐼</text></svg>">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/jua@5.0.0/index.css">
+<style>
+  :root {
+    --sky: #a9dcf0; --sky-deep: #7cc3e2; --ink: #17384a; --card: #ffffff;
+    --accent: #ff6b4a; --accent-ink: #4a1002; --line: rgba(23, 56, 74, .16);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex; flex-direction: column; overflow: hidden; color: var(--ink);
+    background: linear-gradient(var(--sky-deep), var(--sky) 60%, #d3f0e2);
+    font-family: "Jua", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  header, footer {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 8px 16px; padding: 12px 20px; flex-wrap: wrap;
+  }
+  h1 { margin: 0; font-size: 26px; font-weight: 400; white-space: nowrap; }
+  .stats { display: flex; gap: 20px; margin: 0; font-variant-numeric: tabular-nums; }
+  .stats div { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+  .stats dt { font-size: 15px; }
+  .stats dd { margin: 0; font-size: 22px; min-width: 2ch; }
+  #stage { flex: 1; min-height: 0; position: relative; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; outline: none; }
+  canvas:focus-visible { box-shadow: inset 0 0 0 3px var(--ink); }
+  #toast {
+    position: absolute; left: 50%; top: 8px; transform: translateX(-50%); pointer-events: none;
+    background: var(--ink); color: #fff; padding: 8px 16px; border-radius: 99px; font-size: 16px;
+    opacity: 0; transition: opacity .2s; width: max-content; max-width: 92%; text-align: center; word-break: keep-all;
+  }
+  #toast.on { opacity: 1; }
+  button {
+    font: inherit; font-size: 17px; color: var(--ink); background: var(--card); border: 0;
+    min-height: 44px; padding: 0 16px; border-radius: 12px; cursor: pointer; white-space: nowrap;
+    box-shadow: 0 4px 0 var(--line);
+  }
+  button:hover { background: #eef8fc; }
+  button:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--line); }
+  button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+  button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+  button.main { background: var(--accent); color: var(--accent-ink); }
+  .group { display: flex; gap: 8px; }
+  button small { font-size: 13px; margin-left: 4px; }
+  dialog {
+    border: 0; border-radius: 24px; padding: 32px; text-align: center; color: var(--ink);
+    background: var(--card); width: min(340px, 90vw);
+  }
+  dialog::backdrop { background: rgba(23, 56, 74, .5); }
+  dialog h2 { margin: 0 0 8px; font-size: 30px; font-weight: 400; }
+  dialog p { margin: 0 0 20px; font-size: 18px; line-height: 1.5; word-break: keep-all; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  @media (max-width: 640px) {
+    header, footer { padding: 8px 12px; }
+    h1 { font-size: 21px; }
+    .stats { gap: 12px; }
+    .stats dt { font-size: 13px; }
+    .stats dd { font-size: 18px; }
+    footer { justify-content: center; }
+    button { font-size: 15px; padding: 0 12px; }
+  }
+  @media (max-height: 480px) { header, footer { padding: 4px 12px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>동물 사천성</h1>
+  <dl class="stats">
+    <div><dt>남은 블록</dt><dd id="left">0</dd></div>
+    <div><dt>시간</dt><dd id="time">0:00</dd></div>
+    <div><dt>최고</dt><dd id="best">-</dd></div>
+  </dl>
+</header>
+<main id="stage">
+  <canvas id="view" tabindex="0" aria-label="사천성 게임판. 방향키로 이동하고 Enter로 블록을 고르세요."></canvas>
+  <div id="toast"></div>
+  <div id="live" class="sr" aria-live="polite"></div>
+</main>
+<footer>
+  <div class="group" id="levels" role="group" aria-label="난이도">
+    <button data-level="easy">쉬움</button>
+    <button data-level="normal">보통</button>
+    <button data-level="hard">어려움</button>
+  </div>
+  <div class="group">
+    <button id="hint">힌트<small>+10초</small></button>
+    <button id="shuffle">섞기<small>+15초</small></button>
+  </div>
+  <div class="group">
+    <button id="sound" aria-pressed="true">소리</button>
+    <button id="restart">새 게임</button>
+  </div>
+</footer>
+<dialog id="win">
+  <h2>다 찾았어요!</h2>
+  <p id="result"></p>
+  <button class="main" id="again">한 판 더</button>
+</dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
+<script>
+"use strict";
+
+/* ───────── 1. 설정: 여기만 바꿔도 게임이 달라져요 ───────── */
+// [이모티콘, 이름, 블록 색]
+const ANIMALS = [
+  ["🐶", "강아지", "#e0a15e"], ["🐱", "고양이", "#ffc53d"], ["🐰", "토끼", "#ff9ec4"], ["🐼", "판다", "#5b6b7a"],
+  ["🦊", "여우", "#ff7a2f"], ["🐸", "개구리", "#4fbf4a"], ["🐷", "돼지", "#ff7fa0"], ["🐧", "펭귄", "#3d6fd1"],
+  ["🐯", "호랑이", "#f59a00"], ["🐵", "원숭이", "#96603a"], ["🐨", "코알라", "#93a5b5"], ["🐮", "소", "#7a4f3f"],
+  ["🐤", "병아리", "#ffe04a"], ["🐙", "문어", "#e5484d"], ["🐳", "고래", "#2fa8e0"], ["🦁", "사자", "#c9761a"],
+  ["🐢", "거북이", "#1f8f5f"], ["🦄", "유니콘", "#b07cf0"], ["🐭", "생쥐", "#b9b4c7"], ["🐝", "꿀벌", "#d9b400"],
+  ["🦉", "부엉이", "#6e5237"], ["🐻", "곰", "#a8653a"], ["🦋", "나비", "#3558e0"], ["🐞", "무당벌레", "#c22531"],
+  ["🐹", "햄스터", "#f0b98a"], ["🦀", "게", "#ff4f38"], ["🐬", "돌고래", "#58c7d9"], ["🐔", "닭", "#d8dde2"],
+];
+// long × short 칸. 세로 화면에서는 자동으로 눕혀서 배치
+const LEVELS = {
+  easy:   { long: 8,  short: 5, kinds: 10 },
+  normal: { long: 12, short: 7, kinds: 21 },
+  hard:   { long: 16, short: 9, kinds: 28 },
+};
+const HINT_COST = 10, SHUFFLE_COST = 15;
+
+/* ───────── 2. 게임 규칙 (화면과 무관한 순수 로직) ───────── */
+// 판 둘레에 빈칸을 한 줄 둘러서, 선이 바깥으로 돌아갈 수 있게 함
+let cols = 0, rows = 0, grid = [];
+const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+const inside = (c, r) => c >= 0 && r >= 0 && c < cols + 2 && r < rows + 2;
+const pick = a => a[Math.floor(Math.random() * a.length)];
+function mixed(a) {
+  a = a.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+// (c, r)에서 두 번 이하로 꺾어 닿는 모든 블록과 그 경로를 구함
+function reach(c, r, occupied) {
+  const found = new Map();
+  const walk = (c, r, dir, turns, path, length) => {
+    const [dc, dr] = DIRS[dir];
+    for (let x = c + dc, y = r + dr; inside(x, y); x += dc, y += dr) {
+      length++;
+      if (occupied(x, y)) {
+        const key = y * (cols + 2) + x, old = found.get(key), score = turns * 1000 + length;
+        if (!old || score < old.score) found.set(key, { c: x, r: y, score, path: [...path, [x, y]] });
+        return;
+      }
+      if (turns < 2) for (const side of [1, 3]) walk(x, y, (dir + side) % 4, turns + 1, [...path, [x, y]], length);
+    }
+  };
+  for (let d = 0; d < 4; d++) walk(c, r, d, 0, [[c, r]], 0);
+  return [...found.values()];
+}
+const hasTile = (c, r) => !!grid[r][c];
+
+function connection(a, b) {
+  const hit = reach(a.c, a.r, hasTile).find(h => h.c === b.c && h.r === b.r);
+  return hit ? hit.path : null;
+}
+function findMove() {
+  for (const t of mixed(tiles)) {
+    const hit = reach(t.c, t.r, hasTile).find(h => grid[h.r][h.c].kind === t.kind);
+    if (hit) return [t, grid[hit.r][hit.c]];
+  }
+  return null;
+}
+
+// "푸는 순서"를 거꾸로 만들며 짝을 배치 → 끝까지 풀 수 있는 판이 보장됨
+function deal(cells, pairKinds) {
+  const width = cols + 2, left = new Set(cells.map(([c, r]) => r * width + c));
+  const has = (c, r) => left.has(r * width + c), out = [];
+  for (const kind of mixed(pairKinds)) {
+    let choice = null;
+    const allowNear = Math.random() < 0.15;
+    for (const key of mixed([...left])) {
+      const c = key % width, r = Math.floor(key / width), all = reach(c, r, has);
+      const far = all.filter(h => Math.abs(h.c - c) + Math.abs(h.r - r) > 1);
+      const options = allowNear || !far.length ? all : far;
+      if (!options.length) continue;
+      const h = pick(options);
+      if (!choice || far.length) choice = [[c, r], [h.c, h.r]];
+      if (allowNear || far.length) break;
+    }
+    for (const [c, r] of choice) { left.delete(r * width + c); out.push({ c, r, kind }); }
+  }
+  return out;
+}
+
+/* ───────── 3. 3D 장면 ───────── */
+const $ = id => document.getElementById(id);
+const canvas = $("view"), stage = $("stage");
+const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+} catch (e) {
+  $("toast").textContent = "3D 화면을 열 수 없어요. 인터넷 연결과 브라우저의 하드웨어 가속 설정을 확인해 주세요.";
+  $("toast").classList.add("on");
+  throw e;
+}
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputEncoding = THREE.sRGBEncoding;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 200);
+const board = new THREE.Group();
+scene.add(board);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x9fcfae, 0.5));
+const sun = new THREE.DirectionalLight(0xfff3dc, 0.5);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.bias = -0.0006;
+sun.shadow.normalBias = 0.02;
+scene.add(sun, sun.target);
+
+function roundedBlock(w, h, depth, radius, bevel) {
+  const x = w / 2 - bevel, y = h / 2 - bevel, s = new THREE.Shape();
+  s.moveTo(-x + radius, -y);
+  s.lineTo(x - radius, -y); s.quadraticCurveTo(x, -y, x, -y + radius);
+  s.lineTo(x, y - radius);  s.quadraticCurveTo(x, y, x - radius, y);
+  s.lineTo(-x + radius, y); s.quadraticCurveTo(-x, y, -x, y - radius);
+  s.lineTo(-x, -y + radius); s.quadraticCurveTo(-x, -y, -x + radius, -y);
+  const g = new THREE.ExtrudeGeometry(s, {
+    depth: depth - bevel * 2, bevelEnabled: true, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 4, curveSegments: 5,
+  });
+  g.translate(0, 0, bevel);
+  return g;
+}
+const DEPTH = 1;
+const bodyGeo = roundedBlock(0.93, 0.93, 0.82, 0.12, 0.06);
+const topGeo = roundedBlock(0.93, 0.93, 0.26, 0.12, 0.07);
+const faceGeo = new THREE.PlaneGeometry(0.8, 0.8);
+const ringGeo = roundedBlock(1.06, 1.06, 0.3, 0.14, 0.05);
+const topMat = new THREE.MeshStandardMaterial({ color: "#fffdf8", roughness: 0.4 });
+const pickedMat = new THREE.MeshStandardMaterial({ color: "#ffe680", roughness: 0.4, emissive: "#ffb300", emissiveIntensity: 0.25 });
+const hintMat = new THREE.MeshStandardMaterial({ color: "#a8f0ff", roughness: 0.4, emissive: "#00a8d6", emissiveIntensity: 0.3 });
+
+function emojiTexture(emoji) {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const g = c.getContext("2d");
+  g.font = '196px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
+  g.textAlign = "center";
+  const m = g.measureText(emoji);
+  g.fillText(emoji, 128, 128 + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2);
+  const t = new THREE.CanvasTexture(c);
+  t.encoding = THREE.sRGBEncoding;
+  t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return t;
+}
+const looks = ANIMALS.map(([emoji, , color]) => ({
+  body: new THREE.MeshStandardMaterial({ color, roughness: 0.45 }),
+  face: new THREE.MeshBasicMaterial({ map: emojiTexture(emoji), transparent: true }),
+  spark: new THREE.MeshBasicMaterial({ color }),
+}));
+
+const plateMat = new THREE.MeshStandardMaterial({ color: "#4fae62", roughness: 0.9 });
+let plate = null;
+const cursor = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: "#17384a" }));
+cursor.visible = false;
+board.add(cursor);
+
+const cellX = c => c - (cols + 1) / 2, cellY = r => (rows + 1) / 2 - r;
+
+/* 애니메이션: 0→1로 흐르는 값을 함수에 넘겨주는 작은 도구 */
+let tweens = [], awakeUntil = 0;
+const wake = (ms = 700) => { awakeUntil = Math.max(awakeUntil, performance.now() + ms); };
+function tween(duration, step, done, delay = 0) {
+  tweens.push({ start: performance.now() + delay, duration, step, done });
+}
+const easeOut = t => 1 - (1 - t) ** 3;
+const bounce = t => 1 + 2.2 * (t - 1) ** 3 + 1.2 * (t - 1) ** 2;
+
+let tiles = [];
+function makeTile({ c, r, kind }) {
+  const group = new THREE.Group(), look = looks[kind];
+  const body = new THREE.Mesh(bodyGeo, look.body), top = new THREE.Mesh(topGeo, topMat), face = new THREE.Mesh(faceGeo, look.face);
+  top.position.z = DEPTH - 0.26;
+  face.position.z = DEPTH + 0.004;
+  body.castShadow = top.castShadow = body.receiveShadow = top.receiveShadow = true;
+  group.add(body, top, face);
+  group.position.set(cellX(c), cellY(r), 0);
+  board.add(group);
+  const tile = { c, r, kind, group, top, lift: 0, drop: 0 };
+  body.userData.tile = top.userData.tile = tile;
+  return tile;
+}
+
+const tilt = { x: 0, y: 0, dragX: 0, dragY: 0 }, BASE_TILT = -0.5;
+function fit() {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  if (!w || !h) return;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  // 판의 모서리가 모두 화면에 들어올 때까지 카메라를 뒤로
+  const turn = new THREE.Euler(BASE_TILT, 0, 0), corners = [];
+  for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-0.3, 1.2])
+    corners.push(new THREE.Vector3(x * (cols / 2 + 0.95), y * (rows / 2 + 0.95), z).applyEuler(turn));
+  for (let d = 5; d < 90; d += 0.2) {
+    camera.position.set(0, 0, d);
+    camera.updateMatrixWorld();
+    const p = corners.map(v => v.clone().project(camera));
+    const lo = Math.min(...p.map(v => v.y)), hi = Math.max(...p.map(v => v.y));
+    if (hi - lo < 1.94 && p.every(v => Math.abs(v.x) < 0.98)) {
+      camera.position.y = (hi + lo) / 2 * d * Math.tan(camera.fov * Math.PI / 360);
+      break;
+    }
+  }
+  camera.updateMatrixWorld();
+  wake();
+}
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (!tweens.length && now > awakeUntil) return; // 움직임이 없으면 쉬어서 배터리 절약
+  const running = tweens;
+  tweens = [];
+  for (const t of running) {
+    const k = Math.min(1, (now - t.start) / t.duration);
+    if (k >= 0) t.step(k);
+    if (k < 1) tweens.push(t); else if (t.done) t.done();
+  }
+  for (const t of tiles) {
+    const goal = t === chosen ? 0.45 : hinted.includes(t) ? 0.25 : 0;
+    t.lift += (goal - t.lift) * 0.25;
+    t.group.position.z = t.lift + t.drop;
+  }
+  board.rotation.x += (BASE_TILT + tilt.x + tilt.dragX - board.rotation.x) * 0.14;
+  board.rotation.y += (tilt.y + tilt.dragY - board.rotation.y) * 0.14;
+  renderer.render(scene, camera);
+}
+
+/* 이어지는 선 + 없어지는 효과 */
+const lineMat = () => new THREE.MeshBasicMaterial({ color: "#ff5a36", transparent: true, depthTest: false });
+const segGeo = new THREE.CylinderGeometry(0.075, 0.075, 1, 10), dotGeo = new THREE.SphereGeometry(0.075, 12, 8), sparkGeo = new THREE.BoxGeometry(0.15, 0.15, 0.15);
+function drawPath(path) {
+  const mat = lineMat(), g = new THREE.Group(), points = path.map(([c, r]) => new THREE.Vector3(cellX(c), cellY(r), 0.5));
+  points.forEach((p, i) => {
+    const dot = new THREE.Mesh(dotGeo, mat);
+    dot.position.copy(p); dot.renderOrder = 10; g.add(dot);
+    if (!i) return;
+    const q = points[i - 1], seg = new THREE.Mesh(segGeo, mat);
+    seg.position.copy(p).add(q).multiplyScalar(0.5);
+    seg.scale.y = p.distanceTo(q);
+    if (p.x !== q.x) seg.rotation.z = Math.PI / 2;
+    seg.renderOrder = 10; g.add(seg);
+  });
+  board.add(g);
+  tween(480, k => { mat.opacity = k < 0.5 ? 1 : 2 - 2 * k; }, () => { board.remove(g); mat.dispose(); });
+}
+function popTile(t) {
+  const g = t.group, z0 = g.position.z;
+  t.top.material = pickedMat;
+  tween(420, k => {
+    g.position.z = z0 + easeOut(k) * 1.8;
+    if (!calm) g.rotation.y = easeOut(k) * Math.PI * 1.5;
+    g.scale.setScalar(Math.max(0.001, 1 - k * k));
+  }, () => board.remove(g), 160);
+  if (calm) return;
+  for (let i = 0; i < 9; i++) {
+    const s = new THREE.Mesh(sparkGeo, looks[t.kind].spark), a = Math.random() * 6.3, v = 0.6 + Math.random();
+    const x = cellX(t.c), y = cellY(t.r);
+    s.scale.setScalar(0.001);
+    board.add(s);
+    tween(600, k => {
+      s.position.set(x + Math.cos(a) * v * easeOut(k), y + Math.sin(a) * v * easeOut(k), 0.8 + 3 * k - 3.4 * k * k);
+      s.rotation.set(k * 6, k * 5, 0);
+      s.scale.setScalar(Math.max(0.001, 1 - k));
+    }, () => board.remove(s), 260);
+  }
+}
+function shake(t) {
+  const x = cellX(t.c);
+  tween(320, k => { t.group.position.x = x + Math.sin(k * Math.PI * 6) * 0.1 * (1 - k); });
+}
+
+/* ───────── 4. 소리 ───────── */
+let audio = null, soundOn = true;
+function note(freq, at = 0, length = 0.16, type = "triangle") {
+  if (!soundOn) return;
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === "suspended") audio.resume();
+    const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + at;
+    o.type = type; o.frequency.value = freq;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.16, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + length);
+    o.connect(g).connect(audio.destination);
+    o.start(t); o.stop(t + length + 0.02);
+  } catch (e) { /* 소리가 안 나와도 게임은 계속 */ }
+}
+
+/* ───────── 5. 게임 진행 ───────── */
+let level = "easy", chosen = null, hinted = [], seconds = 0, playing = false, combo = 0, lastMatch = 0;
+let cur = { c: 1, r: 1 }, toastTimer = 0;
+const nameOf = t => ANIMALS[t.kind][1];
+const clock = s => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+const load = k => { try { return Number(localStorage.getItem("sacheon-" + k)) || 0; } catch (e) { return 0; } };
+const save = (k, v) => { try { localStorage.setItem("sacheon-" + k, v); } catch (e) { /* 저장 불가 환경 */ } };
+const say = text => { $("live").textContent = text; };
+function toast(text) {
+  $("toast").textContent = text;
+  $("toast").classList.add("on");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $("toast").classList.remove("on"), 1800);
+  say(text);
+}
+function hud() {
+  $("left").textContent = tiles.length;
+  $("time").textContent = clock(seconds);
+  const best = load(level);
+  $("best").textContent = best ? clock(best) : "-";
+}
+function paint() {
+  for (const t of tiles) t.top.material = t === chosen ? pickedMat : hinted.includes(t) ? hintMat : topMat;
+  wake();
+}
+
+function newGame(next = level) {
+  level = next;
+  document.querySelectorAll("#levels button").forEach(b => b.setAttribute("aria-pressed", b.dataset.level === level));
+  const L = LEVELS[level], tall = stage.clientHeight > stage.clientWidth;
+  cols = tall ? L.short : L.long;
+  rows = tall ? L.long : L.short;
+  tweens = [];
+  for (const o of board.children.slice()) if (o !== cursor) board.remove(o);
+  if (plate) plate.geometry.dispose();
+  plate = new THREE.Mesh(roundedBlock(cols + 1.9, rows + 1.9, 0.3, 0.4, 0.1), plateMat);
+  plate.position.z = -0.31;
+  plate.receiveShadow = true;
+  board.add(plate);
+
+  const cells = [];
+  for (let r = 1; r <= rows; r++) for (let c = 1; c <= cols; c++) cells.push([c, r]);
+  const kinds = mixed(ANIMALS.map((_, i) => i)).slice(0, L.kinds);
+  const pairKinds = Array.from({ length: cells.length / 2 }, (_, i) => kinds[i % kinds.length]);
+  grid = Array.from({ length: rows + 2 }, () => Array(cols + 2).fill(null));
+  tiles = deal(cells, pairKinds).map(makeTile);
+  for (const t of tiles) {
+    grid[t.r][t.c] = t;
+    if (calm) continue;
+    t.drop = 9; t.group.scale.setScalar(0.001);
+    tween(480, k => { t.drop = 9 * (1 - bounce(k)); t.group.scale.setScalar(Math.max(0.001, Math.min(1, k * 2))); }, () => { t.drop = 0; }, (t.c + t.r) * 28);
+  }
+  const span = Math.max(cols, rows) / 2 + 2;
+  sun.position.set(-span * 0.5, span * 0.7, span * 2.2);
+  Object.assign(sun.shadow.camera, { left: -span * 1.25, right: span * 1.25, top: span * 1.25, bottom: -span * 1.25, near: 0.5, far: span * 5 });
+  sun.shadow.camera.updateProjectionMatrix();
+
+  chosen = null; hinted = []; seconds = 0; combo = 0; playing = true;
+  cur = { c: 1, r: 1 };
+  placeCursor();
+  fit(); hud(); paint();
+  toast("같은 동물 두 마리를 이어 주세요");
+}
+
+function choose(t) {
+  if (!playing || !t) return;
+  if (t === chosen) { chosen = null; note(300); paint(); return; }
+  if (!chosen) { chosen = t; note(520); say(nameOf(t) + " 선택"); paint(); return; }
+  const first = chosen, path = first.kind === t.kind && connection(first, t);
+  if (!path) {
+    shake(first); shake(t); note(170, 0, 0.2, "square");
+    combo = 0;
+    if (first.kind === t.kind) toast("길이 막혔어요. 선은 두 번까지만 꺾을 수 있어요");
+    else say("다른 동물이에요");
+    chosen = first.kind === t.kind ? null : t; // 다른 동물이면 새로 고른 것으로 간주
+    paint();
+    return;
+  }
+  chosen = null; hinted = [];
+  for (const x of [first, t]) { grid[x.r][x.c] = null; }
+  tiles = tiles.filter(x => x !== first && x !== t);
+  drawPath(path); popTile(first); popTile(t);
+  const now = performance.now();
+  combo = now - lastMatch < 5000 ? combo + 1 : 1;
+  lastMatch = now;
+  const base = 520 * 2 ** (Math.min(combo, 10) * 2 / 12);
+  note(base, 0.05); note(base * 1.5, 0.14, 0.25);
+  if (combo > 2) toast(combo + "콤보!"); else say(nameOf(t) + " 한 쌍을 없앴어요. 남은 블록 " + tiles.length + "개");
+  hud(); paint();
+  if (!tiles.length) return finish();
+  if (!findMove()) { toast("이을 수 있는 짝이 없어서 섞었어요"); rearrange(); }
+}
+
+function rearrange() {
+  chosen = null; hinted = [];
+  const byKind = {};
+  for (const t of tiles) (byKind[t.kind] = byKind[t.kind] || []).push(t);
+  const pairs = [];
+  for (const k in byKind) for (let i = 0; i < byKind[k].length; i += 2) pairs.push(Number(k));
+  const spots = deal(tiles.map(t => [t.c, t.r]), pairs);
+  for (const s of spots) {
+    const t = byKind[s.kind].pop(), x0 = t.group.position.x, y0 = t.group.position.y, x1 = cellX(s.c), y1 = cellY(s.r);
+    t.c = s.c; t.r = s.r; grid[s.r][s.c] = t;
+    const hop = 1 + Math.random() * 2;
+    tween(calm ? 1 : 620, k => {
+      const e = easeOut(k);
+      t.group.position.x = x0 + (x1 - x0) * e;
+      t.group.position.y = y0 + (y1 - y0) * e;
+      t.drop = Math.sin(k * Math.PI) * hop;
+    }, () => { t.drop = 0; });
+  }
+  [400, 500, 600].forEach((f, i) => note(f, i * 0.07));
+  paint();
+}
+
+function finish() {
+  playing = false;
+  [523, 659, 784, 1047].forEach((f, i) => note(f, 0.3 + i * 0.13, 0.35));
+  const best = load(level), record = !best || seconds < best;
+  if (record) save(level, seconds);
+  hud();
+  $("result").textContent = clock(seconds) + " 만에 끝냈어요." + (record ? " 새 최고 기록이에요!" : " 최고 기록은 " + clock(best) + "이에요.");
+  const round = tiles;
+  setTimeout(() => { if (tiles === round) $("win").showModal(); }, 900);
+}
+
+function hint() {
+  if (!playing) return;
+  const move = findMove();
+  if (!move) return;
+  chosen = null; hinted = move; seconds += HINT_COST;
+  hud(); paint(); note(700); note(880, 0.1);
+  const [a, b] = move;
+  say(`힌트: ${nameOf(a)}, ${a.r}행 ${a.c}열과 ${b.r}행 ${b.c}열`);
+}
+
+/* ───────── 6. 입력 ───────── */
+const ray = new THREE.Raycaster();
+function tileAt(e) {
+  const b = canvas.getBoundingClientRect();
+  ray.setFromCamera(new THREE.Vector2((e.clientX - b.left) / b.width * 2 - 1, 1 - (e.clientY - b.top) / b.height * 2), camera);
+  const hit = ray.intersectObjects(tiles.flatMap(t => [t.top, t.group.children[0]]), false)[0];
+  return hit ? hit.object.userData.tile : null;
+}
+const clamp = (v, m) => Math.max(-m, Math.min(m, v));
+let down = null;
+canvas.addEventListener("pointerdown", e => {
+  if (!e.isPrimary || e.button) return;
+  down = { x: e.clientX, y: e.clientY, drag: false };
+  canvas.setPointerCapture(e.pointerId);
+  cursor.visible = false; wake();
+});
+canvas.addEventListener("pointermove", e => {
+  if (down) {
+    const dx = e.clientX - down.x, dy = e.clientY - down.y;
+    if (Math.hypot(dx, dy) > 12) down.drag = true;
+    if (down.drag) { tilt.dragY = clamp(dx * 0.005, 0.7); tilt.dragX = clamp(dy * 0.005, 0.5); }
+  } else if (e.pointerType === "mouse" && !calm) {
+    const b = canvas.getBoundingClientRect();
+    tilt.y = ((e.clientX - b.left) / b.width - 0.5) * 0.12;
+    tilt.x = ((e.clientY - b.top) / b.height - 0.5) * 0.06;
+    canvas.style.cursor = tileAt(e) ? "pointer" : "grab";
+  }
+  wake();
+});
+canvas.addEventListener("pointerup", e => {
+  if (!down) return;
+  const tapped = !down.drag;
+  down = null; tilt.dragX = tilt.dragY = 0; wake(1200);
+  if (tapped) choose(tileAt(e));
+});
+canvas.addEventListener("pointercancel", () => { down = null; tilt.dragX = tilt.dragY = 0; wake(1200); });
+
+function placeCursor() { cursor.position.set(cellX(cur.c), cellY(cur.r), -0.1); wake(); }
+canvas.addEventListener("keydown", e => {
+  const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  if (step) {
+    e.preventDefault();
+    cur.c = Math.max(1, Math.min(cols, cur.c + step[0]));
+    cur.r = Math.max(1, Math.min(rows, cur.r + step[1]));
+    cursor.visible = true; placeCursor();
+    const t = grid[cur.r][cur.c];
+    say(`${cur.r}행 ${cur.c}열 ${t ? nameOf(t) : "빈칸"}`);
+  } else if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault();
+    cursor.visible = true;
+    choose(grid[cur.r][cur.c]);
+  } else if (e.key === "Escape") { chosen = null; paint(); }
+});
+canvas.addEventListener("blur", () => { cursor.visible = false; wake(); });
+
+$("levels").addEventListener("click", e => { if (e.target.dataset.level) newGame(e.target.dataset.level); });
+$("restart").addEventListener("click", () => newGame());
+$("again").addEventListener("click", () => $("win").close());
+$("win").addEventListener("close", () => newGame());
+$("hint").addEventListener("click", hint);
+$("shuffle").addEventListener("click", () => {
+  if (!playing) return;
+  seconds += SHUFFLE_COST; hud(); rearrange(); toast("블록을 섞었어요");
+});
+$("sound").addEventListener("click", e => {
+  soundOn = !soundOn;
+  e.currentTarget.setAttribute("aria-pressed", soundOn);
+  note(600);
+});
+setInterval(() => { if (playing && !document.hidden) { seconds++; hud(); } }, 1000);
+new ResizeObserver(fit).observe(stage);
+
+newGame();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
